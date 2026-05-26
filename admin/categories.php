@@ -41,8 +41,14 @@ $edit_id = input_int('edit', 0);
 $editing = $edit_id ? db_fetch("SELECT * FROM categories WHERE id = ?", [$edit_id]) : null;
 if (!$editing) $editing = ['id'=>0,'name'=>'','slug'=>'','description'=>'','sort_order'=>0,'is_active'=>1];
 
+$ocount_select = _product_options_available()
+    ? "(SELECT COUNT(*) FROM product_options WHERE category_id = c.id AND product_id IS NULL)"
+    : "0";
+
 $categories = db_fetch_all(
-    "SELECT c.*, (SELECT COUNT(*) FROM products WHERE category_id = c.id) AS pcount
+    "SELECT c.*,
+            (SELECT COUNT(*) FROM products WHERE category_id = c.id) AS pcount,
+            $ocount_select AS ocount
      FROM categories c ORDER BY c.sort_order, c.name"
 );
 ?>
@@ -103,7 +109,7 @@ $categories = db_fetch_all(
     <?php else: ?>
     <table class="data-table">
       <thead>
-        <tr><th>Name</th><th>Slug</th><th class="num">Products</th><th>Sort</th><th>Active</th><th></th></tr>
+        <tr><th>Name</th><th>Slug</th><th class="num">Products</th><th class="num">Options</th><th>Sort</th><th>Active</th><th></th></tr>
       </thead>
       <tbody>
         <?php foreach ($categories as $c): ?>
@@ -111,10 +117,12 @@ $categories = db_fetch_all(
           <td><strong><?= e($c['name']) ?></strong></td>
           <td><code><?= e($c['slug']) ?></code></td>
           <td class="num"><?= $c['pcount'] ?></td>
+          <td class="num"><?= $c['ocount'] ?></td>
           <td><?= $c['sort_order'] ?></td>
           <td><?= $c['is_active'] ? '<span class="badge badge-success">Yes</span>' : '<span class="badge badge-muted">No</span>' ?></td>
           <td class="actions">
             <a href="?edit=<?= $c['id'] ?>">Edit</a>
+            <a href="/admin/category-options.php?id=<?= $c['id'] ?>">Options</a>
             <form method="post" style="display:inline;">
               <?= csrf_field() ?>
               <input type="hidden" name="action" value="delete">

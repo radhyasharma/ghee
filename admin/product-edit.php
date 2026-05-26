@@ -19,6 +19,45 @@ $variants = $is_new ? [] : db_fetch_all("SELECT * FROM product_variants WHERE pr
 $categories = db_fetch_all("SELECT * FROM categories WHERE is_active = 1 ORDER BY sort_order, name");
 $gallery_arr = (!empty($product['gallery'])) ? (json_decode($product['gallery'], true) ?: []) : [];
 
+// Per-product options (editable here) and per-category options (read-only here,
+// edited on category-options.php). The frontend product page sees both.
+// Guarded: returns [] until migration-product-options.sql has been applied.
+if ($is_new || !_product_options_available()) {
+    $product_only_options = [];
+} else {
+    $product_only_options = db_fetch_all(
+    "SELECT po.*,
+            (SELECT GROUP_CONCAT(CONCAT(pov.id, ':', pov.label, ':', pov.price_modifier, ':', pov.sort_order) ORDER BY pov.sort_order, pov.id SEPARATOR '|')
+             FROM product_option_values pov WHERE pov.option_id = po.id) AS values_blob
+     FROM product_options po
+     WHERE po.product_id = ?
+     ORDER BY po.sort_order, po.id",
+    [$id]
+    );
+}
+foreach ($product_only_options as &$_po) {
+    $_po['values'] = [];
+    if (!empty($_po['values_blob'])) {
+        foreach (explode('|', $_po['values_blob']) as $piece) {
+            $parts = explode(':', $piece, 4);
+            if (count($parts) === 4) {
+                $_po['values'][] = ['id' => (int)$parts[0], 'label' => $parts[1], 'price_modifier' => $parts[2], 'sort_order' => (int)$parts[3]];
+            }
+        }
+    }
+}
+unset($_po);
+
+$inherited_category_options = ($is_new || !$product['category_id'] || !_product_options_available()) ? [] : db_fetch_all(
+    "SELECT po.id, po.label, po.is_required,
+            (SELECT GROUP_CONCAT(CONCAT(pov.label, ':', pov.price_modifier) ORDER BY pov.sort_order, pov.id SEPARATOR '|')
+             FROM product_option_values pov WHERE pov.option_id = po.id AND pov.is_active = 1) AS values_blob
+     FROM product_options po
+     WHERE po.category_id = ? AND po.product_id IS NULL AND po.is_active = 1
+     ORDER BY po.sort_order, po.id",
+    [$product['category_id']]
+);
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     require_csrf();
 
@@ -136,6 +175,98 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         db_query("DELETE FROM product_variants WHERE product_id = ?", [$id]);
     }
+
+    // ─── Save per-product options ──────────────────────────
+    // Skip entirely if the migration hasn't been applied yet — keeps the
+    // rest of the product save working until the admin runs the SQL.
+    if (_product_options_available()) {
+    // Form fields:
+    //   opt_id[$row_key]            existing option id (0 for new)
+    //   opt_label[$row_key]         option label
+    //   opt_required[$row_key]      "1" if checkbox is set, missing otherwise
+    //   opt_value_id[$row_key][]    array of value ids for this option (0 for new)
+    //   opt_value_label[$row_key][] array of value labels
+    //   opt_value_mod[$row_key][]   array of price modifiers
+    // $row_key is just an arbitrary integer used to namespace values; the
+    // displayed sort order = position in the submitted opt_label array.
+    $opt_ids       = $_POST['opt_id'] ?? [];
+    $opt_labels    = $_POST['opt_label'] ?? [];
+    $opt_required  = $_POST['opt_required'] ?? [];
+    $opt_v_ids     = $_POST['opt_value_id'] ?? [];
+    $opt_v_labels  = $_POST['opt_value_label'] ?? [];
+    $opt_v_mods    = $_POST['opt_value_mod'] ?? [];
+
+    $kept_option_ids = [];
+    $sort = 0;
+    foreach ($opt_labels as $row_key => $oplabel) {
+        $oplabel = trim($oplabel);
+        if ($oplabel === '') continue;
+        $existing_oid = (int) ($opt_ids[$row_key] ?? 0);
+        $is_required = !empty($opt_required[$row_key]) ? 1 : 0;
+
+        if ($existing_oid > 0) {
+            db_query(
+                "UPDATE product_options SET label=?, is_required=?, sort_order=? WHERE id=? AND product_id=?",
+                [$oplabel, $is_required, $sort, $existing_oid, $id]
+            );
+            $option_id = $existing_oid;
+        } else {
+            $option_id = db_insert(
+                "INSERT INTO product_options (product_id, category_id, label, is_required, sort_order, is_active) VALUES (?,?,?,?,?,1)",
+                [$id, null, $oplabel, $is_required, $sort]
+            );
+        }
+        $kept_option_ids[] = $option_id;
+
+        // Save its values
+        $row_v_ids    = $opt_v_ids[$row_key]    ?? [];
+        $row_v_labels = $opt_v_labels[$row_key] ?? [];
+        $row_v_mods   = $opt_v_mods[$row_key]   ?? [];
+        $kept_value_ids = [];
+        $vsort = 0;
+        foreach ($row_v_labels as $vidx => $vlabel) {
+            $vlabel = trim($vlabel);
+            if ($vlabel === '') continue;
+            $vid = (int) ($row_v_ids[$vidx] ?? 0);
+            $vmod = (float) ($row_v_mods[$vidx] ?? 0);
+            if ($vid > 0) {
+                db_query(
+                    "UPDATE product_option_values SET label=?, price_modifier=?, sort_order=? WHERE id=? AND option_id=?",
+                    [$vlabel, $vmod, $vsort, $vid, $option_id]
+                );
+                $kept_value_ids[] = $vid;
+            } else {
+                $new_vid = db_insert(
+                    "INSERT INTO product_option_values (option_id, label, price_modifier, sort_order, is_active) VALUES (?,?,?,?,1)",
+                    [$option_id, $vlabel, $vmod, $vsort]
+                );
+                $kept_value_ids[] = $new_vid;
+            }
+            $vsort++;
+        }
+        // Delete values not in form
+        if (!empty($kept_value_ids)) {
+            $ph = implode(',', array_fill(0, count($kept_value_ids), '?'));
+            db_query(
+                "DELETE FROM product_option_values WHERE option_id = ? AND id NOT IN ($ph)",
+                array_merge([$option_id], $kept_value_ids)
+            );
+        } else {
+            db_query("DELETE FROM product_option_values WHERE option_id = ?", [$option_id]);
+        }
+        $sort++;
+    }
+    // Delete option groups not in form (only ones that belong to THIS product)
+    if (!empty($kept_option_ids)) {
+        $ph = implode(',', array_fill(0, count($kept_option_ids), '?'));
+        db_query(
+            "DELETE FROM product_options WHERE product_id = ? AND id NOT IN ($ph)",
+            array_merge([$id], $kept_option_ids)
+        );
+    } else {
+        db_query("DELETE FROM product_options WHERE product_id = ?", [$id]);
+    }
+    } // end if (_product_options_available())
 
     redirect('/admin/product-edit.php?id=' . $id);
 }
@@ -268,6 +399,67 @@ function handle_image_upload($file) {
         </div>
         <button type="button" class="btn btn-outline btn-sm" onclick="addVariant()">+ Add Variant</button>
       </div>
+
+      <div class="card">
+        <h3 class="card-title">Product Options (Bottle Type, Pack, etc.)</h3>
+        <div class="form-help" style="margin-bottom: 12px;">
+          Customers pick one value per option group on the product page. The
+          <strong>price modifier</strong> is added on top of the variant price
+          (e.g. +50 for Glass Bottle). For options shared across a whole category, manage them on the
+          <a href="/admin/categories.php">categories</a> page instead.
+        </div>
+
+        <?php if (!empty($inherited_category_options)): ?>
+        <div style="background: #FAF6EE; border-left: 3px solid var(--gold); padding: 12px 14px; border-radius: 6px; margin-bottom: 16px; font-size: 0.86rem;">
+          <strong style="display: block; margin-bottom: 6px; color: var(--primary-dark);">Inherited from category</strong>
+          <?php foreach ($inherited_category_options as $ico):
+            $vals = [];
+            if (!empty($ico['values_blob'])) {
+                foreach (explode('|', $ico['values_blob']) as $piece) {
+                    [$lab, $mod] = array_pad(explode(':', $piece, 2), 2, '0');
+                    $mod = (float)$mod;
+                    $vals[] = $lab . ($mod > 0 ? ' (+' . money($mod) . ')' : ($mod < 0 ? ' (-' . money(abs($mod)) . ')' : ''));
+                }
+            }
+          ?>
+          <div style="margin-top: 4px;">
+            <strong><?= e($ico['label']) ?></strong>
+            <?= $ico['is_required'] ? '<span style="color: var(--accent);">*</span>' : '' ?>
+            : <?= e(implode(', ', $vals)) ?>
+          </div>
+          <?php endforeach; ?>
+          <div style="margin-top: 10px; color: var(--muted);">These apply automatically on the storefront for every product in this category. Add product-specific options below if you need extras for this product only.</div>
+        </div>
+        <?php endif; ?>
+
+        <div class="option-editor" id="optionEditor">
+          <?php foreach ($product_only_options as $idx => $opt): ?>
+          <div class="option-group" data-row-key="<?= $idx ?>">
+            <div class="option-group-head">
+              <input type="hidden" name="opt_id[<?= $idx ?>]" value="<?= (int)$opt['id'] ?>">
+              <input type="text" name="opt_label[<?= $idx ?>]" placeholder="e.g. Bottle Type" value="<?= e($opt['label']) ?>" required>
+              <label class="checkbox-row" style="margin: 0;">
+                <input type="checkbox" name="opt_required[<?= $idx ?>]" value="1" <?= $opt['is_required'] ? 'checked' : '' ?>>
+                Required
+              </label>
+              <button type="button" class="remove-variant" onclick="removeOption(this)" title="Delete option group">×</button>
+            </div>
+            <div class="option-values">
+              <?php foreach ($opt['values'] as $vidx => $val): ?>
+              <div class="option-value-row">
+                <input type="hidden" name="opt_value_id[<?= $idx ?>][]" value="<?= (int)$val['id'] ?>">
+                <input type="text" name="opt_value_label[<?= $idx ?>][]" placeholder="e.g. Glass Bottle" value="<?= e($val['label']) ?>" required>
+                <input type="number" step="0.01" name="opt_value_mod[<?= $idx ?>][]" placeholder="Price +/-" value="<?= e($val['price_modifier']) ?>">
+                <button type="button" class="remove-variant" onclick="this.parentElement.remove()">×</button>
+              </div>
+              <?php endforeach; ?>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="addOptionValue(this, <?= $idx ?>)">+ Add Value</button>
+          </div>
+          <?php endforeach; ?>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="addOption()">+ Add Option Group</button>
+      </div>
     </div>
 
     <div>
@@ -354,6 +546,93 @@ function addVariant() {
   `;
   editor.appendChild(row);
 }
+
+/* ── Product Options editor ──────────────────────────── */
+let _optRowKey = <?= count($product_only_options) ?>;
+
+function addOption() {
+  const k = _optRowKey++;
+  const editor = document.getElementById('optionEditor');
+  const group = document.createElement('div');
+  group.className = 'option-group';
+  group.dataset.rowKey = k;
+  group.innerHTML = `
+    <div class="option-group-head">
+      <input type="hidden" name="opt_id[${k}]" value="0">
+      <input type="text" name="opt_label[${k}]" placeholder="e.g. Bottle Type" required>
+      <label class="checkbox-row" style="margin: 0;">
+        <input type="checkbox" name="opt_required[${k}]" value="1" checked>
+        Required
+      </label>
+      <button type="button" class="remove-variant" onclick="removeOption(this)" title="Delete option group">&times;</button>
+    </div>
+    <div class="option-values"></div>
+    <button type="button" class="btn btn-outline btn-sm" onclick="addOptionValue(this, ${k})">+ Add Value</button>
+  `;
+  editor.appendChild(group);
+  // Seed with two empty value rows so the admin sees the shape immediately.
+  const btn = group.querySelector('button.btn-outline');
+  addOptionValue(btn, k);
+  addOptionValue(btn, k);
+}
+
+function addOptionValue(btn, k) {
+  const valuesEl = btn.parentElement.querySelector('.option-values');
+  const row = document.createElement('div');
+  row.className = 'option-value-row';
+  row.innerHTML = `
+    <input type="hidden" name="opt_value_id[${k}][]" value="0">
+    <input type="text" name="opt_value_label[${k}][]" placeholder="e.g. Glass Bottle" required>
+    <input type="number" step="0.01" name="opt_value_mod[${k}][]" placeholder="Price +/-" value="0">
+    <button type="button" class="remove-variant" onclick="this.parentElement.remove()">&times;</button>
+  `;
+  valuesEl.appendChild(row);
+}
+
+function removeOption(btn) {
+  if (!confirm('Delete this option group and all its values?')) return;
+  btn.closest('.option-group').remove();
+}
 </script>
+
+<style>
+.option-editor { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
+.option-group {
+  border: 1px solid var(--border);
+  background: #FFFDF7;
+  border-radius: var(--r-md);
+  padding: 14px;
+}
+.option-group-head {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.option-group-head input[type="text"] {
+  padding: 8px 10px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.option-values { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.option-value-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr auto;
+  gap: 8px;
+  background: #FAF6EE;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 8px;
+  align-items: center;
+}
+.option-value-row input { padding: 7px 10px; font-size: 0.84rem; }
+@media (max-width: 700px) {
+  .option-group-head { grid-template-columns: 1fr; }
+  .option-value-row { grid-template-columns: 1fr 1fr auto; }
+}
+</style>
 
 <?php require_once __DIR__ . '/_footer.php'; ?>

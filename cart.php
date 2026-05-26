@@ -167,6 +167,9 @@ include __DIR__ . '/includes/header.php';
         <?php if ($item['variant_name']): ?>
         <div class="ci-variant"><?= e($item['variant_name']) ?></div>
         <?php endif; ?>
+        <?php if (!empty($item['options_label'])): ?>
+        <div class="ci-variant"><?= e($item['options_label']) ?></div>
+        <?php endif; ?>
         <div class="ci-price"><?= money($item['price']) ?> each</div>
       </div>
       <div class="ci-actions">

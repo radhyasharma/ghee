@@ -72,6 +72,7 @@ $status_badges = [
           <td>
             <strong><?= e($item['product_name']) ?></strong>
             <?php if ($item['variant_name']): ?><br><small style="color: var(--muted);"><?= e($item['variant_name']) ?></small><?php endif; ?>
+            <?php if (!empty($item['options_text'])): ?><br><small style="color: var(--muted);"><?= e($item['options_text']) ?></small><?php endif; ?>
           </td>
           <td class="num"><?= $item['quantity'] ?></td>
           <td class="num"><?= money($item['unit_price']) ?></td>

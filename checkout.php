@@ -301,7 +301,14 @@ include __DIR__ . '/includes/header.php';
           <div style="margin-top: 8px;">
             <?php foreach ($items as $item): ?>
             <div style="display: flex; justify-content: space-between; padding: 4px 0;">
-              <span><?= e($item['name']) ?> <?= $item['variant_name'] ? '(' . e($item['variant_name']) . ')' : '' ?> × <?= $item['qty'] ?></span>
+              <span>
+                <?= e($item['name']) ?>
+                <?= $item['variant_name'] ? '(' . e($item['variant_name']) . ')' : '' ?>
+                <?php if (!empty($item['options_label'])): ?>
+                  <small style="color: var(--muted); display: block;"><?= e($item['options_label']) ?></small>
+                <?php endif; ?>
+                × <?= $item['qty'] ?>
+              </span>
               <span><?= money($item['price'] * $item['qty']) ?></span>
             </div>
             <?php endforeach; ?>
@@ -381,6 +388,9 @@ include __DIR__ . '/includes/header.php';
           <div class="si-meta">
             <?= $item['variant_name'] ? e($item['variant_name']) . ' · ' : '' ?>Qty <?= $item['qty'] ?>
           </div>
+          <?php if (!empty($item['options_label'])): ?>
+          <div class="si-meta"><?= e($item['options_label']) ?></div>
+          <?php endif; ?>
         </div>
         <div class="si-price"><?= money($item['price'] * $item['qty']) ?></div>
       </div>
