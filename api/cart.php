@@ -23,6 +23,10 @@ try {
             $product_id = input_int('product_id');
             $variant_id = input_int('variant_id');
             $qty = max(1, input_int('qty', 1));
+            // Option values: an array of integers, one per option group.
+            $raw_opts = $_POST['option_values'] ?? $_GET['option_values'] ?? [];
+            if (!is_array($raw_opts)) $raw_opts = [$raw_opts];
+            $option_value_ids = array_filter(array_map('intval', $raw_opts), fn($x) => $x > 0);
 
             if (!$product_id) throw new Exception('Product not specified');
 
@@ -43,7 +47,10 @@ try {
                 }
             }
 
-            cart_add($product_id, $variant_id ?: null, $qty);
+            $result = cart_add($product_id, $variant_id ?: null, $qty, $option_value_ids);
+            if (is_array($result) && empty($result['ok'])) {
+                throw new Exception($result['error'] ?: 'Could not add to cart');
+            }
             echo json_encode([
                 'ok' => true,
                 'message' => $product['name'] . ' added to cart',

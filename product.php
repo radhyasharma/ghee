@@ -21,6 +21,9 @@ $variants = db_fetch_all(
     [$product['id']]
 );
 
+// Generic per-product / per-category options (e.g. "Bottle Type: Pet / Glass +₹50")
+$product_options = get_product_options($product['id'], $product['category_id']);
+
 $first_v = $variants[0] ?? null;
 $display_price = $first_v ? $first_v['price'] : $product['price'];
 $display_was   = $first_v ? $first_v['compare_at_price'] : $product['compare_at_price'];
@@ -376,6 +379,33 @@ include __DIR__ . '/includes/header.php';
       </div>
       <?php endif; ?>
 
+      <?php foreach ($product_options as $opt): ?>
+      <div class="variant-section option-section" data-option-id="<?= (int)$opt['id'] ?>">
+        <h4>
+          <?= e($opt['label']) ?>
+          <?php if ((int)$opt['is_required']): ?><span style="color: var(--accent); font-weight: 400;">*</span><?php endif; ?>
+        </h4>
+        <div class="swatches option-swatches">
+          <?php foreach ($opt['values'] as $j => $v):
+            $mod = (float)$v['price_modifier'];
+            $mod_label = '';
+            if ($mod > 0)      $mod_label = '+' . money_short($mod);
+            else if ($mod < 0) $mod_label = '-' . money_short(abs($mod));
+            else               $mod_label = 'Included';
+          ?>
+          <button type="button"
+                  class="swatch option-swatch <?= $j === 0 ? 'active' : '' ?>"
+                  data-option-id="<?= (int)$opt['id'] ?>"
+                  data-value-id="<?= (int)$v['id'] ?>"
+                  data-modifier="<?= e($mod) ?>">
+            <span class="v-name"><?= e($v['label']) ?></span>
+            <span class="v-price"><?= e($mod_label) ?></span>
+          </button>
+          <?php endforeach; ?>
+        </div>
+      </div>
+      <?php endforeach; ?>
+
       <div class="qty-section">
         <h4>Quantity</h4>
         <div class="qty-stepper">
@@ -493,36 +523,65 @@ document.querySelectorAll('.gallery-thumb').forEach(th => {
 /* Variant swatches */
 const swatches = document.querySelectorAll('#variantSwatches .swatch');
 let currentVariantId = swatches.length ? swatches[0].dataset.variantId : '';
+let currentVariantPrice = swatches.length ? parseFloat(swatches[0].dataset.price) : <?= (float)$display_price ?>;
+let currentVariantWas = swatches.length ? parseFloat(swatches[0].dataset.was || 0) : <?= (float)($display_was ?: 0) ?>;
+
+function recalcPrice() {
+  let mod = 0;
+  document.querySelectorAll('.option-swatch.active').forEach(s => {
+    mod += parseFloat(s.dataset.modifier) || 0;
+  });
+  const p = currentVariantPrice + mod;
+  const w = currentVariantWas > 0 ? currentVariantWas + mod : 0;
+  const block = document.getElementById('priceBlock');
+  block.querySelector('.now').textContent = '₹' + p.toLocaleString('en-IN');
+  let was = block.querySelector('.was');
+  let pct = block.querySelector('.pct');
+  if (w > p) {
+    if (!was) { was = document.createElement('span'); was.className = 'was'; block.appendChild(was); }
+    was.textContent = '₹' + w.toLocaleString('en-IN');
+    was.style.display = '';
+    if (!pct) { pct = document.createElement('span'); pct.className = 'pct'; block.appendChild(pct); }
+    pct.textContent = Math.round((w-p)/w*100) + '% OFF';
+    pct.style.display = '';
+  } else {
+    if (was) was.style.display = 'none';
+    if (pct) pct.style.display = 'none';
+  }
+}
+
 swatches.forEach(sw => {
   sw.addEventListener('click', () => {
     swatches.forEach(s => s.classList.remove('active'));
     sw.classList.add('active');
     currentVariantId = sw.dataset.variantId;
-    const p = parseFloat(sw.dataset.price);
-    const w = parseFloat(sw.dataset.was);
-    const block = document.getElementById('priceBlock');
-    block.querySelector('.now').textContent = '₹' + p.toLocaleString('en-IN');
-    let was = block.querySelector('.was');
-    let pct = block.querySelector('.pct');
-    if (w > p) {
-      if (!was) {
-        was = document.createElement('span'); was.className = 'was';
-        block.appendChild(was);
-      }
-      was.textContent = '₹' + w.toLocaleString('en-IN');
-      was.style.display = '';
-      if (!pct) {
-        pct = document.createElement('span'); pct.className = 'pct';
-        block.appendChild(pct);
-      }
-      pct.textContent = Math.round((w-p)/w*100) + '% OFF';
-      pct.style.display = '';
-    } else {
-      if (was) was.style.display = 'none';
-      if (pct) pct.style.display = 'none';
-    }
+    currentVariantPrice = parseFloat(sw.dataset.price);
+    currentVariantWas = parseFloat(sw.dataset.was || 0);
+    recalcPrice();
   });
 });
+
+/* Option swatches: one selection per option group, recompute price on change */
+document.querySelectorAll('.option-section').forEach(section => {
+  const groupSwatches = section.querySelectorAll('.option-swatch');
+  groupSwatches.forEach(sw => {
+    sw.addEventListener('click', () => {
+      groupSwatches.forEach(s => s.classList.remove('active'));
+      sw.classList.add('active');
+      recalcPrice();
+    });
+  });
+});
+
+/* Collect currently-selected option-value IDs (one per group) */
+function selectedOptionValueIds() {
+  const ids = [];
+  document.querySelectorAll('.option-swatch.active').forEach(s => {
+    const id = parseInt(s.dataset.valueId, 10);
+    if (id) ids.push(id);
+  });
+  return ids;
+}
 
 /* Quantity stepper */
 function adjustQty(delta) {
@@ -533,8 +592,20 @@ function adjustQty(delta) {
 
 /* Add to cart */
 const PRODUCT_ID = <?= (int)$product['id'] ?>;
-document.getElementById('addBtn').addEventListener('click', async function () {
+
+function buildCartBody() {
   const qty = parseInt(document.getElementById('qty').value) || 1;
+  const body = new URLSearchParams();
+  body.set('action', 'add');
+  body.set('product_id', PRODUCT_ID);
+  body.set('variant_id', currentVariantId || '');
+  body.set('qty', qty);
+  body.set('csrf_token', window.CSRF_TOKEN);
+  selectedOptionValueIds().forEach(id => body.append('option_values[]', id));
+  return body;
+}
+
+document.getElementById('addBtn').addEventListener('click', async function () {
   const btn = this;
   const original = btn.innerHTML;
   btn.disabled = true; btn.innerHTML = 'Adding…';
@@ -543,13 +614,7 @@ document.getElementById('addBtn').addEventListener('click', async function () {
     const res = await fetch('/api/cart.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        action: 'add',
-        product_id: PRODUCT_ID,
-        variant_id: currentVariantId,
-        qty: qty,
-        csrf_token: window.CSRF_TOKEN
-      })
+      body: buildCartBody()
     });
     const data = await res.json();
     if (data.ok) {
@@ -577,18 +642,11 @@ document.getElementById('addBtn').addEventListener('click', async function () {
 
 /* Buy Now: add then go to checkout */
 document.getElementById('buyBtn').addEventListener('click', async function () {
-  const qty = parseInt(document.getElementById('qty').value) || 1;
   this.disabled = true; this.innerHTML = 'Loading…';
   await fetch('/api/cart.php', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      action: 'add',
-      product_id: PRODUCT_ID,
-      variant_id: currentVariantId,
-      qty: qty,
-      csrf_token: window.CSRF_TOKEN
-    })
+    body: buildCartBody()
   });
   window.location.href = '/checkout.php';
 });
