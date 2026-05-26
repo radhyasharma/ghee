@@ -109,18 +109,33 @@ try {
         ]
     );
 
+    $has_opts_col = _order_items_has_options_text();
+
     foreach ($items as $item) {
-        db_insert(
-            "INSERT INTO order_items
-             (order_id, product_id, variant_id, product_name, variant_name, options_text, unit_price, quantity, line_total)
-             VALUES (?,?,?,?,?,?,?,?,?)",
-            [
-                $order_id, $item['product_id'], $item['variant_id'],
-                $item['name'], $item['variant_name'] ?: null,
-                !empty($item['options_label']) ? $item['options_label'] : null,
-                $item['price'], $item['qty'], $item['price'] * $item['qty']
-            ]
-        );
+        if ($has_opts_col) {
+            db_insert(
+                "INSERT INTO order_items
+                 (order_id, product_id, variant_id, product_name, variant_name, options_text, unit_price, quantity, line_total)
+                 VALUES (?,?,?,?,?,?,?,?,?)",
+                [
+                    $order_id, $item['product_id'], $item['variant_id'],
+                    $item['name'], $item['variant_name'] ?: null,
+                    !empty($item['options_label']) ? $item['options_label'] : null,
+                    $item['price'], $item['qty'], $item['price'] * $item['qty']
+                ]
+            );
+        } else {
+            db_insert(
+                "INSERT INTO order_items
+                 (order_id, product_id, variant_id, product_name, variant_name, unit_price, quantity, line_total)
+                 VALUES (?,?,?,?,?,?,?,?)",
+                [
+                    $order_id, $item['product_id'], $item['variant_id'],
+                    $item['name'], $item['variant_name'] ?: null,
+                    $item['price'], $item['qty'], $item['price'] * $item['qty']
+                ]
+            );
+        }
     }
 
     $pdo->commit();

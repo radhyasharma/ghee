@@ -21,7 +21,11 @@ $gallery_arr = (!empty($product['gallery'])) ? (json_decode($product['gallery'],
 
 // Per-product options (editable here) and per-category options (read-only here,
 // edited on category-options.php). The frontend product page sees both.
-$product_only_options = $is_new ? [] : db_fetch_all(
+// Guarded: returns [] until migration-product-options.sql has been applied.
+if ($is_new || !_product_options_available()) {
+    $product_only_options = [];
+} else {
+    $product_only_options = db_fetch_all(
     "SELECT po.*,
             (SELECT GROUP_CONCAT(CONCAT(pov.id, ':', pov.label, ':', pov.price_modifier, ':', pov.sort_order) ORDER BY pov.sort_order, pov.id SEPARATOR '|')
              FROM product_option_values pov WHERE pov.option_id = po.id) AS values_blob
@@ -29,7 +33,8 @@ $product_only_options = $is_new ? [] : db_fetch_all(
      WHERE po.product_id = ?
      ORDER BY po.sort_order, po.id",
     [$id]
-);
+    );
+}
 foreach ($product_only_options as &$_po) {
     $_po['values'] = [];
     if (!empty($_po['values_blob'])) {
@@ -43,7 +48,7 @@ foreach ($product_only_options as &$_po) {
 }
 unset($_po);
 
-$inherited_category_options = ($is_new || !$product['category_id']) ? [] : db_fetch_all(
+$inherited_category_options = ($is_new || !$product['category_id'] || !_product_options_available()) ? [] : db_fetch_all(
     "SELECT po.id, po.label, po.is_required,
             (SELECT GROUP_CONCAT(CONCAT(pov.label, ':', pov.price_modifier) ORDER BY pov.sort_order, pov.id SEPARATOR '|')
              FROM product_option_values pov WHERE pov.option_id = po.id AND pov.is_active = 1) AS values_blob
@@ -172,6 +177,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     // ─── Save per-product options ──────────────────────────
+    // Skip entirely if the migration hasn't been applied yet — keeps the
+    // rest of the product save working until the admin runs the SQL.
+    if (_product_options_available()) {
     // Form fields:
     //   opt_id[$row_key]            existing option id (0 for new)
     //   opt_label[$row_key]         option label
@@ -258,6 +266,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         db_query("DELETE FROM product_options WHERE product_id = ?", [$id]);
     }
+    } // end if (_product_options_available())
 
     redirect('/admin/product-edit.php?id=' . $id);
 }

@@ -142,6 +142,40 @@ function cart_subtotal() {
     return $sub;
 }
 /**
+ * Has the product-options migration been applied?
+ * Returns false until `migration-product-options.sql` has been run, so the
+ * rest of the site keeps working before the schema change is rolled out.
+ */
+function _product_options_available() {
+    static $cached = null;
+    if ($cached !== null) return $cached;
+    try {
+        $r = db_fetch("SHOW TABLES LIKE 'product_options'");
+        $cached = !empty($r);
+    } catch (Exception $e) {
+        $cached = false;
+    }
+    return $cached;
+}
+
+/**
+ * Has the order_items.options_text column been added by the migration?
+ * Used by api/checkout.php to decide whether to include that column in the
+ * INSERT — keeps order placement working pre-migration.
+ */
+function _order_items_has_options_text() {
+    static $cached = null;
+    if ($cached !== null) return $cached;
+    try {
+        $r = db_fetch("SHOW COLUMNS FROM order_items LIKE 'options_text'");
+        $cached = !empty($r);
+    } catch (Exception $e) {
+        $cached = false;
+    }
+    return $cached;
+}
+
+/**
  * Fetch all option groups (and their values) that apply to a product.
  *
  * Returns options attached directly to the product PLUS options attached
@@ -153,6 +187,7 @@ function cart_subtotal() {
  *    'values' => [['id','label','price_modifier'], ...]]
  */
 function get_product_options($product_id, $category_id = null) {
+    if (!_product_options_available()) return [];
     $product_id = (int)$product_id;
     if (!$product_id) return [];
     if ($category_id === null) {

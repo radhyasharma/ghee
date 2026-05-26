@@ -12,6 +12,25 @@ $cid = input_int('id');
 $category = $cid ? db_fetch("SELECT * FROM categories WHERE id = ?", [$cid]) : null;
 if (!$category) { flash('error', 'Category not found.'); redirect('/admin/categories.php'); }
 
+if (!_product_options_available()) {
+    ?>
+    <div class="page-header">
+      <div>
+        <div class="crumb"><a href="/admin/">Dashboard</a> / <a href="/admin/categories.php">Categories</a> / Options</div>
+        <h1>Options for "<?= e($category['name']) ?>"</h1>
+      </div>
+    </div>
+    <div class="card">
+      <h3 class="card-title">Migration required</h3>
+      <p style="margin-bottom: 12px;">The product-options feature needs a one-time database migration before it can be used.</p>
+      <p style="margin-bottom: 12px;">Open <strong>phpMyAdmin → SQL tab</strong>, paste the contents of <code>migration-product-options.sql</code> from your repository root, and click <strong>Go</strong>. Then return to this page.</p>
+      <p><a href="/admin/categories.php" class="btn btn-outline">&larr; Back to Categories</a></p>
+    </div>
+    <?php
+    require_once __DIR__ . '/_footer.php';
+    return;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     require_csrf();
 

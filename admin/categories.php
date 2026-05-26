@@ -41,10 +41,14 @@ $edit_id = input_int('edit', 0);
 $editing = $edit_id ? db_fetch("SELECT * FROM categories WHERE id = ?", [$edit_id]) : null;
 if (!$editing) $editing = ['id'=>0,'name'=>'','slug'=>'','description'=>'','sort_order'=>0,'is_active'=>1];
 
+$ocount_select = _product_options_available()
+    ? "(SELECT COUNT(*) FROM product_options WHERE category_id = c.id AND product_id IS NULL)"
+    : "0";
+
 $categories = db_fetch_all(
     "SELECT c.*,
             (SELECT COUNT(*) FROM products WHERE category_id = c.id) AS pcount,
-            (SELECT COUNT(*) FROM product_options WHERE category_id = c.id AND product_id IS NULL) AS ocount
+            $ocount_select AS ocount
      FROM categories c ORDER BY c.sort_order, c.name"
 );
 ?>
