@@ -29,6 +29,7 @@ $all_product_ids = array_merge(
     array_column($new_arrivals, 'id')
 );
 $variants_by_product = [];
+$option_groups_by_product = [];
 if (!empty($all_product_ids)) {
     $placeholders = implode(',', array_fill(0, count($all_product_ids), '?'));
     $rows = db_fetch_all(
@@ -38,6 +39,13 @@ if (!empty($all_product_ids)) {
     foreach ($rows as $v) {
         $variants_by_product[$v['product_id']][] = $v;
     }
+
+    // Option groups (e.g. Bottle Type) — bulk fetch
+    $cats_by_product = [];
+    foreach (array_merge($featured, $new_arrivals) as $p) {
+        $cats_by_product[(int)$p['id']] = (int)$p['category_id'];
+    }
+    $option_groups_by_product = product_option_groups_bulk($all_product_ids, $cats_by_product);
 }
 
 include __DIR__ . '/includes/header.php';
@@ -469,8 +477,19 @@ include __DIR__ . '/includes/header.php';
           <?php foreach ($featured as $p):
               $variants = $variants_by_product[$p['id']] ?? [];
               $first_v = $variants[0] ?? null;
-              $price = $first_v ? $first_v['price'] : $p['price'];
-              $was = $first_v ? $first_v['compare_at_price'] : $p['compare_at_price'];
+              $base_price = $first_v ? (float)$first_v['price'] : (float)$p['price'];
+              $base_was   = $first_v ? (float)$first_v['compare_at_price'] : (float)$p['compare_at_price'];
+
+              $card_groups = $option_groups_by_product[$p['id']] ?? [];
+              $card_default_delta = 0.0;
+              foreach ($card_groups as $g) {
+                  $picked = null;
+                  foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $picked = $v; break; }
+                  if (!$picked && !empty($g['values'])) $picked = $g['values'][0];
+                  if ($picked) $card_default_delta += (float)$picked['price_delta'];
+              }
+              $price = $base_price + $card_default_delta;
+              $was   = $base_was > 0 ? $base_was + $card_default_delta : 0;
               $pct = ($was && $was > $price) ? round(($was - $price) / $was * 100) : 0;
           ?>
           <article class="pcard">
@@ -512,6 +531,33 @@ include __DIR__ . '/includes/header.php';
             <input type="hidden" class="variant-select" value="<?= $first_v['id'] ?>">
             <span class="pcard-tag"><?= e($first_v['name']) ?></span>
             <?php endif; ?>
+
+            <?php if (!empty($card_groups)): ?>
+            <div class="card-options">
+              <?php foreach ($card_groups as $g):
+                  $default_id = 0;
+                  foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $default_id = (int)$v['id']; break; }
+                  if (!$default_id && !empty($g['values'])) $default_id = (int)$g['values'][0]['id'];
+              ?>
+              <div class="opt-row" data-group-id="<?= (int)$g['id'] ?>" data-group-name="<?= e($g['name']) ?>">
+                <span class="opt-label"><?= e($g['name']) ?>:</span>
+                <?php foreach ($g['values'] as $v):
+                    $delta = (float)$v['price_delta'];
+                    $is_active = (int)$v['id'] === $default_id;
+                    $delta_txt = $delta > 0 ? ' +' . money_short($delta) : ($delta < 0 ? ' ' . money_short($delta) : '');
+                ?>
+                  <button type="button" class="swatch opt-chip <?= $is_active ? 'active' : '' ?>"
+                          data-group-id="<?= (int)$g['id'] ?>"
+                          data-value-id="<?= (int)$v['id'] ?>"
+                          data-delta="<?= e($delta) ?>">
+                    <?= e($v['label']) ?><?= e($delta_txt) ?>
+                  </button>
+                <?php endforeach; ?>
+              </div>
+              <?php endforeach; ?>
+            </div>
+            <?php endif; ?>
+
             <div class="price">
               <span class="now"><?= money($price) ?></span>
               <?php if ($was && $was > $price): ?>
@@ -521,7 +567,9 @@ include __DIR__ . '/includes/header.php';
             </div>
             <button class="btn-add"
                     data-product-id="<?= $p['id'] ?>"
-                    data-variant-id="<?= $first_v ? $first_v['id'] : '' ?>">
+                    data-variant-id="<?= $first_v ? $first_v['id'] : '' ?>"
+                    data-base-price="<?= e($base_price) ?>"
+                    data-base-was="<?= e($base_was) ?>">
               Add to Cart
             </button>
           </article>
@@ -565,8 +613,19 @@ include __DIR__ . '/includes/header.php';
           <?php foreach ($new_arrivals as $p):
               $variants = $variants_by_product[$p['id']] ?? [];
               $first_v = $variants[0] ?? null;
-              $price = $first_v ? $first_v['price'] : $p['price'];
-              $was = $first_v ? $first_v['compare_at_price'] : $p['compare_at_price'];
+              $base_price = $first_v ? (float)$first_v['price'] : (float)$p['price'];
+              $base_was   = $first_v ? (float)$first_v['compare_at_price'] : (float)$p['compare_at_price'];
+
+              $card_groups = $option_groups_by_product[$p['id']] ?? [];
+              $card_default_delta = 0.0;
+              foreach ($card_groups as $g) {
+                  $picked = null;
+                  foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $picked = $v; break; }
+                  if (!$picked && !empty($g['values'])) $picked = $g['values'][0];
+                  if ($picked) $card_default_delta += (float)$picked['price_delta'];
+              }
+              $price = $base_price + $card_default_delta;
+              $was   = $base_was > 0 ? $base_was + $card_default_delta : 0;
               $pct = ($was && $was > $price) ? round(($was - $price) / $was * 100) : 0;
           ?>
           <article class="pcard">
@@ -603,6 +662,33 @@ include __DIR__ . '/includes/header.php';
             <input type="hidden" class="variant-select" value="<?= $first_v['id'] ?>">
             <span class="pcard-tag"><?= e($first_v['name']) ?></span>
             <?php endif; ?>
+
+            <?php if (!empty($card_groups)): ?>
+            <div class="card-options">
+              <?php foreach ($card_groups as $g):
+                  $default_id = 0;
+                  foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $default_id = (int)$v['id']; break; }
+                  if (!$default_id && !empty($g['values'])) $default_id = (int)$g['values'][0]['id'];
+              ?>
+              <div class="opt-row" data-group-id="<?= (int)$g['id'] ?>" data-group-name="<?= e($g['name']) ?>">
+                <span class="opt-label"><?= e($g['name']) ?>:</span>
+                <?php foreach ($g['values'] as $v):
+                    $delta = (float)$v['price_delta'];
+                    $is_active = (int)$v['id'] === $default_id;
+                    $delta_txt = $delta > 0 ? ' +' . money_short($delta) : ($delta < 0 ? ' ' . money_short($delta) : '');
+                ?>
+                  <button type="button" class="swatch opt-chip <?= $is_active ? 'active' : '' ?>"
+                          data-group-id="<?= (int)$g['id'] ?>"
+                          data-value-id="<?= (int)$v['id'] ?>"
+                          data-delta="<?= e($delta) ?>">
+                    <?= e($v['label']) ?><?= e($delta_txt) ?>
+                  </button>
+                <?php endforeach; ?>
+              </div>
+              <?php endforeach; ?>
+            </div>
+            <?php endif; ?>
+
             <div class="price">
               <span class="now"><?= money($price) ?></span>
               <?php if ($was && $was > $price): ?>
@@ -610,7 +696,11 @@ include __DIR__ . '/includes/header.php';
                 <span class="pct"><?= $pct ?>% off</span>
               <?php endif; ?>
             </div>
-            <button class="btn-add" data-product-id="<?= $p['id'] ?>" data-variant-id="<?= $first_v ? $first_v['id'] : '' ?>">
+            <button class="btn-add"
+                    data-product-id="<?= $p['id'] ?>"
+                    data-variant-id="<?= $first_v ? $first_v['id'] : '' ?>"
+                    data-base-price="<?= e($base_price) ?>"
+                    data-base-was="<?= e($base_was) ?>">
               Add to Cart
             </button>
           </article>

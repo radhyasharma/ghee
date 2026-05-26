@@ -66,6 +66,7 @@ $products = db_fetch_all(
 
 // ── Variants for these products ───────────────
 $variants_by_product = [];
+$option_groups_by_product = [];
 if (!empty($products)) {
     $ids = array_column($products, 'id');
     $ph = implode(',', array_fill(0, count($ids), '?'));
@@ -74,6 +75,11 @@ if (!empty($products)) {
         $ids
     );
     foreach ($rows as $v) $variants_by_product[$v['product_id']][] = $v;
+
+    // Option groups (e.g. Bottle Type) — bulk fetch
+    $cats_by_product = [];
+    foreach ($products as $p) $cats_by_product[(int)$p['id']] = (int)$p['category_id'];
+    $option_groups_by_product = product_option_groups_bulk($ids, $cats_by_product);
 }
 
 // ── Categories for sidebar ────────────────────
@@ -210,6 +216,24 @@ include __DIR__ . '/includes/header.php';
 }
 .swatch:hover { border-color: var(--primary-soft); }
 .swatch.active { background: var(--primary); color: white; border-color: var(--primary); }
+
+/* Card-level option chips (bottle type, etc.) — compact, distinct from sizes */
+.card-options { margin-bottom: 12px; }
+.card-options .opt-row {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 4px 6px; margin-bottom: 4px;
+}
+.card-options .opt-label {
+  font-size: 0.7rem; letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  margin-right: 2px;
+}
+.card-options .opt-chip {
+  padding: 4px 10px;
+  font-size: 0.72rem;
+}
 
 .pagination {
   display: flex; justify-content: center; gap: 8px;
@@ -436,8 +460,20 @@ include __DIR__ . '/includes/header.php';
       <?php foreach ($products as $p):
           $variants = $variants_by_product[$p['id']] ?? [];
           $first_v = $variants[0] ?? null;
-          $price = $first_v ? $first_v['price'] : $p['price'];
-          $was   = $first_v ? $first_v['compare_at_price'] : $p['compare_at_price'];
+          $price = $first_v ? (float)$first_v['price'] : (float)$p['price'];
+          $was   = $first_v ? (float)$first_v['compare_at_price'] : (float)$p['compare_at_price'];
+
+          // Default option deltas (for SSR display consistency)
+          $card_groups = $option_groups_by_product[$p['id']] ?? [];
+          $card_default_delta = 0.0;
+          foreach ($card_groups as $g) {
+              $picked = null;
+              foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $picked = $v; break; }
+              if (!$picked && !empty($g['values'])) $picked = $g['values'][0];
+              if ($picked) $card_default_delta += (float)$picked['price_delta'];
+          }
+          $price += $card_default_delta;
+          if ($was) $was += $card_default_delta;
           $pct   = ($was && $was > $price) ? round(($was - $price) / $was * 100) : 0;
       ?>
       <article class="pcard">
@@ -478,6 +514,32 @@ include __DIR__ . '/includes/header.php';
         <span class="pcard-tag" style="margin-bottom: 10px;"><?= e($first_v['name']) ?></span>
         <?php endif; ?>
 
+        <?php if (!empty($card_groups)): ?>
+        <div class="card-options">
+          <?php foreach ($card_groups as $g):
+              $default_id = 0;
+              foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $default_id = (int)$v['id']; break; }
+              if (!$default_id && !empty($g['values'])) $default_id = (int)$g['values'][0]['id'];
+          ?>
+          <div class="opt-row" data-group-id="<?= (int)$g['id'] ?>" data-group-name="<?= e($g['name']) ?>">
+            <span class="opt-label"><?= e($g['name']) ?>:</span>
+            <?php foreach ($g['values'] as $v):
+                $delta = (float)$v['price_delta'];
+                $is_active = (int)$v['id'] === $default_id;
+                $delta_txt = $delta > 0 ? ' +' . money_short($delta) : ($delta < 0 ? ' ' . money_short($delta) : '');
+            ?>
+              <button type="button" class="swatch opt-chip <?= $is_active ? 'active' : '' ?>"
+                      data-group-id="<?= (int)$g['id'] ?>"
+                      data-value-id="<?= (int)$v['id'] ?>"
+                      data-delta="<?= e($delta) ?>">
+                <?= e($v['label']) ?><?= e($delta_txt) ?>
+              </button>
+            <?php endforeach; ?>
+          </div>
+          <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
+
         <div class="price">
           <span class="now"><?= money($price) ?></span>
           <?php if ($was && $was > $price): ?>
@@ -487,7 +549,9 @@ include __DIR__ . '/includes/header.php';
         </div>
         <button class="btn-add"
                 data-product-id="<?= $p['id'] ?>"
-                data-variant-id="<?= $first_v ? $first_v['id'] : '' ?>">
+                data-variant-id="<?= $first_v ? $first_v['id'] : '' ?>"
+                data-base-price="<?= e($first_v ? $first_v['price'] : $p['price']) ?>"
+                data-base-was="<?= e($first_v ? ($first_v['compare_at_price'] ?: 0) : ($p['compare_at_price'] ?: 0)) ?>">
           Add to Cart
         </button>
       </article>
@@ -525,30 +589,21 @@ include __DIR__ . '/includes/header.php';
 </div>
 
 <script>
-/* Variant swatches: change selection -> update card price + ATC button */
+/* Variant size swatches on shop cards: change selection → update base price
+   on the Add-to-Cart button, then let main.js recomputeCardPrice() apply
+   any active option chip deltas. Option chips themselves are handled by main.js. */
 document.querySelectorAll('.pcard').forEach(card => {
-  const swatches = card.querySelectorAll('.swatch');
-  if (!swatches.length) return;
-  const now = card.querySelector('.price .now');
-  const was = card.querySelector('.price .was');
-  const pct = card.querySelector('.price .pct');
+  const swatches = card.querySelectorAll('.swatches .swatch:not(.opt-chip)');
   const btn = card.querySelector('.btn-add');
-
+  if (!swatches.length || !btn) return;
   swatches.forEach(sw => {
     sw.addEventListener('click', () => {
       swatches.forEach(s => s.classList.remove('active'));
       sw.classList.add('active');
-      const p = parseFloat(sw.dataset.price);
-      const w = parseFloat(sw.dataset.was);
-      now.textContent = '₹' + p.toLocaleString('en-IN');
-      if (w > p) {
-        if (was) { was.textContent = '₹' + w.toLocaleString('en-IN'); was.style.display = ''; }
-        if (pct) { pct.textContent = Math.round((w-p)/w*100) + '% off'; pct.style.display = ''; }
-      } else {
-        if (was) was.style.display = 'none';
-        if (pct) pct.style.display = 'none';
-      }
-      if (btn) btn.dataset.variantId = sw.dataset.variantId;
+      btn.dataset.basePrice = sw.dataset.price;
+      btn.dataset.baseWas   = sw.dataset.was || '0';
+      btn.dataset.variantId = sw.dataset.variantId;
+      if (typeof recomputeCardPrice === 'function') recomputeCardPrice(card);
     });
   });
 });

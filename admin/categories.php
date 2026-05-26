@@ -14,6 +14,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $desc = input('description');
         $sort = input_int('sort_order');
         $active = input_int('is_active');
+        $group_ids = $_POST['option_group_ids'] ?? [];
+        if (!is_array($group_ids)) $group_ids = [];
+        $group_ids = array_values(array_unique(array_map('intval', $group_ids)));
 
         if (!$name) { flash('error', 'Name required.'); redirect('/admin/categories.php'); }
 
@@ -22,10 +25,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 [$name, $slug, $desc, $sort, $active, $cid]);
             flash('success', 'Category updated.');
         } else {
-            db_insert("INSERT INTO categories (name, slug, description, sort_order, is_active) VALUES (?,?,?,?,?)",
+            $cid = db_insert("INSERT INTO categories (name, slug, description, sort_order, is_active) VALUES (?,?,?,?,?)",
                 [$name, $slug, $desc, $sort, $active]);
             flash('success', 'Category created.');
         }
+
+        // Sync attached option groups for this category
+        db_query("DELETE FROM category_option_groups WHERE category_id = ?", [$cid]);
+        foreach ($group_ids as $i => $gid) {
+            if ($gid > 0) {
+                db_query("INSERT INTO category_option_groups (category_id, group_id, sort_order) VALUES (?,?,?)",
+                    [$cid, $gid, $i]);
+            }
+        }
+
         redirect('/admin/categories.php');
     }
 
@@ -40,6 +53,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $edit_id = input_int('edit', 0);
 $editing = $edit_id ? db_fetch("SELECT * FROM categories WHERE id = ?", [$edit_id]) : null;
 if (!$editing) $editing = ['id'=>0,'name'=>'','slug'=>'','description'=>'','sort_order'=>0,'is_active'=>1];
+
+$all_option_groups = db_fetch_all("SELECT * FROM option_groups ORDER BY sort_order, name");
+$attached_group_ids = [];
+if ($editing['id']) {
+    $rows = db_fetch_all(
+        "SELECT group_id FROM category_option_groups WHERE category_id = ?",
+        [$editing['id']]
+    );
+    foreach ($rows as $r) $attached_group_ids[] = (int)$r['group_id'];
+}
 
 $categories = db_fetch_all(
     "SELECT c.*, (SELECT COUNT(*) FROM products WHERE category_id = c.id) AS pcount
@@ -87,6 +110,29 @@ $categories = db_fetch_all(
           </label>
         </div>
       </div>
+
+      <div class="form-group">
+        <label>Option Groups</label>
+        <div class="form-help" style="margin-bottom: 8px;">
+          Attached groups apply to <strong>every product</strong> in this category
+          (e.g. tick "Bottle Type" so all Oils get the Pet/Glass selector).
+          Manage groups on <a href="/admin/option-groups.php">Option Groups</a>.
+        </div>
+        <?php if (empty($all_option_groups)): ?>
+          <div class="form-help">No option groups defined yet.</div>
+        <?php else: ?>
+          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px;">
+            <?php foreach ($all_option_groups as $g): ?>
+              <label class="checkbox-row" style="background: #FAF6EE; padding: 6px 10px; border-radius: var(--r-sm); border: 1px solid var(--border);">
+                <input type="checkbox" name="option_group_ids[]" value="<?= (int)$g['id'] ?>"
+                       <?= in_array((int)$g['id'], $attached_group_ids, true) ? 'checked' : '' ?>>
+                <span><?= e($g['name']) ?></span>
+              </label>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
+      </div>
+
       <div style="display: flex; gap: 8px;">
         <button type="submit" class="btn btn-primary"><?= $editing['id'] ? 'Save' : 'Create' ?></button>
         <?php if ($editing['id']): ?>

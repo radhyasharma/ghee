@@ -299,9 +299,16 @@ include __DIR__ . '/includes/header.php';
         <div class="review-box">
           <strong>Items (<?= count($items) ?>)</strong>
           <div style="margin-top: 8px;">
-            <?php foreach ($items as $item): ?>
+            <?php foreach ($items as $item):
+                $opt_str = !empty($item['options']) ? options_summary($item['options']) : '';
+            ?>
             <div style="display: flex; justify-content: space-between; padding: 4px 0;">
-              <span><?= e($item['name']) ?> <?= $item['variant_name'] ? '(' . e($item['variant_name']) . ')' : '' ?> × <?= $item['qty'] ?></span>
+              <span>
+                <?= e($item['name']) ?>
+                <?= $item['variant_name'] ? '(' . e($item['variant_name']) . ')' : '' ?>
+                <?= $opt_str ? ' · ' . e($opt_str) : '' ?>
+                × <?= $item['qty'] ?>
+              </span>
               <span><?= money($item['price'] * $item['qty']) ?></span>
             </div>
             <?php endforeach; ?>
@@ -379,7 +386,12 @@ include __DIR__ . '/includes/header.php';
         <div class="si-detail">
           <h5><?= e($item['name']) ?></h5>
           <div class="si-meta">
-            <?= $item['variant_name'] ? e($item['variant_name']) . ' · ' : '' ?>Qty <?= $item['qty'] ?>
+            <?= $item['variant_name'] ? e($item['variant_name']) . ' · ' : '' ?>
+            <?php if (!empty($item['options'])):
+                $os = options_summary($item['options']);
+                if ($os) echo e($os) . ' · ';
+            endif; ?>
+            Qty <?= $item['qty'] ?>
           </div>
         </div>
         <div class="si-price"><?= money($item['price'] * $item['qty']) ?></div>

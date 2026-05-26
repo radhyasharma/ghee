@@ -141,7 +141,7 @@ function cart_subtotal() {
     }
     return $sub;
 }
-function cart_add($product_id, $variant_id, $qty = 1) {
+function cart_add($product_id, $variant_id, $qty = 1, $selected_options = []) {
     $product = db_fetch("SELECT * FROM products WHERE id = ? AND is_active = 1", [$product_id]);
     if (!$product) return false;
 
@@ -157,7 +157,20 @@ function cart_add($product_id, $variant_id, $qty = 1) {
         }
     }
 
-    $key = $product_id . '_' . ($variant_id ?: '0');
+    // Validate + normalize selected option values, then add their price deltas
+    $options = options_validate($product_id, (int)$product['category_id'], $selected_options);
+    $price += options_price_delta($options);
+
+    // Cart key: product + variant + stable hash of selected option value-ids,
+    // so the same product/variant with different bottle types stay separate lines.
+    $opt_key = '';
+    if (!empty($options)) {
+        $ids = array_map(static fn($o) => (int)$o['value_id'], $options);
+        sort($ids);
+        $opt_key = '_o' . substr(md5(implode(',', $ids)), 0, 8);
+    }
+    $key = $product_id . '_' . ($variant_id ?: '0') . $opt_key;
+
     $cart = cart();
     if (isset($cart[$key])) {
         $cart[$key]['qty'] += $qty;
@@ -172,6 +185,7 @@ function cart_add($product_id, $variant_id, $qty = 1) {
             'image'        => $product['image'],
             'slug'         => $product['slug'],
             'qty'          => $qty,
+            'options'      => $options,
         ];
     }
     $_SESSION['cart'] = $cart;
@@ -243,4 +257,212 @@ function send_email($to, $subject, $body) {
     $res = smtp_send($to, $subject, $body);
     if (!$res['ok'] && DEBUG_MODE) error_log('send_email failed: ' . $res['message']);
     return $res['ok'];
+}
+
+
+// ─── Product Option Groups (generic variants) ────────────────────────────
+//
+// A "group" (e.g. Bottle Type) is attached either to a category (so all its
+// products inherit it) or directly to a product. Each group has values, and
+// each value carries a price_delta that adds to the chosen variant's price.
+//
+// Selected options on a cart line / order item are stored as:
+//   [
+//     ['group_id'=>3,'group_name'=>'Bottle Type','group_slug'=>'bottle-type',
+//      'value_id'=>10,'value_label'=>'Glass Bottle','price_delta'=>50.00],
+//     ...
+//   ]
+//
+// Storage: cart line carries 'options' array; order_items.selected_options
+// stores its JSON encoding.
+
+/**
+ * Get all option groups (with values) that apply to the given product,
+ * resolved through both product-level and category-level attachments.
+ * Returns an array of groups, each with a `values` sub-array.
+ */
+function product_option_groups($product_id, $category_id = null) {
+    $product_id = (int)$product_id;
+    $category_id = $category_id !== null ? (int)$category_id : null;
+
+    $sql = "SELECT g.*, COALESCE(pog.sort_order, cog.sort_order, g.sort_order) AS attach_sort
+            FROM option_groups g
+            LEFT JOIN product_option_groups pog
+              ON pog.group_id = g.id AND pog.product_id = ?
+            LEFT JOIN category_option_groups cog
+              ON cog.group_id = g.id AND cog.category_id = ?
+            WHERE pog.product_id IS NOT NULL OR cog.category_id IS NOT NULL
+            GROUP BY g.id
+            ORDER BY attach_sort ASC, g.name ASC";
+
+    $groups = db_fetch_all($sql, [$product_id, $category_id ?: 0]);
+    if (!$groups) return [];
+
+    $ids = array_column($groups, 'id');
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    $values = db_fetch_all(
+        "SELECT * FROM option_values WHERE group_id IN ($ph)
+         ORDER BY group_id, sort_order ASC, id ASC",
+        $ids
+    );
+    $by_group = [];
+    foreach ($values as $v) $by_group[(int)$v['group_id']][] = $v;
+
+    foreach ($groups as &$g) {
+        $g['values'] = $by_group[(int)$g['id']] ?? [];
+    }
+    return $groups;
+}
+
+/**
+ * Bulk version: returns [product_id => [groups...]] for a list of product ids.
+ * Avoids N+1 queries on shop / homepage rails.
+ */
+function product_option_groups_bulk(array $product_ids, array $category_ids_by_product = []) {
+    $product_ids = array_values(array_unique(array_map('intval', $product_ids)));
+    if (empty($product_ids)) return [];
+
+    $cat_ids = array_values(array_unique(array_map('intval', array_filter(array_values($category_ids_by_product)))));
+    if (empty($cat_ids)) $cat_ids = [0];
+
+    $p_ph = implode(',', array_fill(0, count($product_ids), '?'));
+    $c_ph = implode(',', array_fill(0, count($cat_ids), '?'));
+
+    // 1) attachments: which (product_id, group_id) pairs apply
+    $rows = db_fetch_all(
+        "SELECT pog.product_id, g.id AS group_id, pog.sort_order AS sort_order, 'product' AS source
+         FROM option_groups g
+         INNER JOIN product_option_groups pog ON pog.group_id = g.id
+         WHERE pog.product_id IN ($p_ph)
+         UNION ALL
+         SELECT p.id AS product_id, g.id AS group_id, cog.sort_order, 'category' AS source
+         FROM option_groups g
+         INNER JOIN category_option_groups cog ON cog.group_id = g.id
+         INNER JOIN products p ON p.category_id = cog.category_id
+         WHERE p.id IN ($p_ph) AND cog.category_id IN ($c_ph)",
+        array_merge($product_ids, $product_ids, $cat_ids)
+    );
+    if (!$rows) return [];
+
+    $group_ids = array_values(array_unique(array_map(fn($r) => (int)$r['group_id'], $rows)));
+    $g_ph = implode(',', array_fill(0, count($group_ids), '?'));
+
+    $groups = db_fetch_all("SELECT * FROM option_groups WHERE id IN ($g_ph) ORDER BY sort_order, name", $group_ids);
+    $values = db_fetch_all(
+        "SELECT * FROM option_values WHERE group_id IN ($g_ph) ORDER BY group_id, sort_order, id",
+        $group_ids
+    );
+
+    $group_by_id = [];
+    foreach ($groups as $g) {
+        $g['values'] = [];
+        $group_by_id[(int)$g['id']] = $g;
+    }
+    foreach ($values as $v) {
+        if (isset($group_by_id[(int)$v['group_id']])) {
+            $group_by_id[(int)$v['group_id']]['values'][] = $v;
+        }
+    }
+
+    // 2) build product => [groups]
+    $by_product = [];
+    foreach ($rows as $r) {
+        $pid = (int)$r['product_id'];
+        $gid = (int)$r['group_id'];
+        if (!isset($group_by_id[$gid])) continue;
+        if (isset($by_product[$pid][$gid])) continue;  // dedupe across product/category
+        $by_product[$pid][$gid] = $group_by_id[$gid];
+    }
+    foreach ($by_product as $pid => $gmap) {
+        $by_product[$pid] = array_values($gmap);
+    }
+    return $by_product;
+}
+
+/**
+ * Validate user-submitted selections against the option groups available for
+ * a product. Accepts either:
+ *   - flat map [group_id => value_id]
+ *   - already-canonical array of options (passes through)
+ *
+ * Drops unknown groups/values, applies defaults for required-but-missing
+ * groups, and returns the canonical option array used everywhere downstream.
+ */
+function options_validate($product_id, $category_id, $selected) {
+    $groups = product_option_groups($product_id, $category_id);
+    if (empty($groups)) return [];
+
+    // Already-canonical (e.g. coming back from cart): trust value_id, re-fetch
+    // current label/delta in case the admin changed pricing.
+    $value_ids_in = [];
+    if (is_array($selected)) {
+        foreach ($selected as $k => $v) {
+            if (is_array($v) && isset($v['value_id'])) {
+                $value_ids_in[(int)$v['group_id']] = (int)$v['value_id'];
+            } else {
+                // [group_id => value_id]
+                $value_ids_in[(int)$k] = (int)$v;
+            }
+        }
+    }
+
+    $out = [];
+    foreach ($groups as $g) {
+        $gid = (int)$g['id'];
+        $chosen_val = null;
+
+        if (!empty($value_ids_in[$gid])) {
+            foreach ($g['values'] as $v) {
+                if ((int)$v['id'] === (int)$value_ids_in[$gid]) { $chosen_val = $v; break; }
+            }
+        }
+        if (!$chosen_val && (int)$g['is_required'] === 1) {
+            // pick default, else first
+            foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $chosen_val = $v; break; }
+            if (!$chosen_val && !empty($g['values'])) $chosen_val = $g['values'][0];
+        }
+        if (!$chosen_val) continue;
+
+        $out[] = [
+            'group_id'    => $gid,
+            'group_name'  => $g['name'],
+            'group_slug'  => $g['slug'],
+            'value_id'    => (int)$chosen_val['id'],
+            'value_label' => $chosen_val['label'],
+            'price_delta' => (float)$chosen_val['price_delta'],
+        ];
+    }
+    return $out;
+}
+
+/** Sum of selected option price deltas. */
+function options_price_delta($options) {
+    $sum = 0.0;
+    foreach ((array)$options as $o) $sum += (float)($o['price_delta'] ?? 0);
+    return $sum;
+}
+
+/** Plain-text summary for emails / SMS, e.g. "Glass Bottle". */
+function options_summary($options) {
+    $bits = [];
+    foreach ((array)$options as $o) {
+        if (!empty($o['value_label'])) $bits[] = $o['value_label'];
+    }
+    return implode(', ', $bits);
+}
+
+/** Pretty HTML chip list for cart / order pages. Returns '' when empty. */
+function options_labels_html($options) {
+    if (empty($options)) return '';
+    $out = [];
+    foreach ($options as $o) {
+        $delta = (float)($o['price_delta'] ?? 0);
+        $delta_txt = $delta > 0 ? ' (+' . money($delta) . ')' : ($delta < 0 ? ' (' . money($delta) . ')' : '');
+        $out[] = '<span class="opt-chip">'
+              . e($o['group_name'] ?? '') . ': '
+              . '<strong>' . e($o['value_label'] ?? '') . '</strong>'
+              . e($delta_txt)
+              . '</span>';
+    }
+    return '<span class="opt-chips">' . implode(' ', $out) . '</span>';
 }

@@ -110,13 +110,15 @@ try {
     );
 
     foreach ($items as $item) {
+        $opts_json = !empty($item['options']) ? json_encode($item['options'], JSON_UNESCAPED_UNICODE) : null;
         db_insert(
             "INSERT INTO order_items
-             (order_id, product_id, variant_id, product_name, variant_name, unit_price, quantity, line_total)
-             VALUES (?,?,?,?,?,?,?,?)",
+             (order_id, product_id, variant_id, product_name, variant_name, selected_options, unit_price, quantity, line_total)
+             VALUES (?,?,?,?,?,?,?,?,?)",
             [
                 $order_id, $item['product_id'], $item['variant_id'],
                 $item['name'], $item['variant_name'] ?: null,
+                $opts_json,
                 $item['price'], $item['qty'], $item['price'] * $item['qty']
             ]
         );
@@ -199,9 +201,11 @@ echo json_encode([
 function build_order_email($order_number, $customer, $email, $phone, $items, $subtotal, $shipping, $total, $method) {
     $rows = '';
     foreach ($items as $it) {
+        $opt_str = !empty($it['options']) ? options_summary($it['options']) : '';
         $rows .= '<tr>'
               . '<td style="padding:8px 6px;border-bottom:1px solid #eee">' . htmlspecialchars($it['name'])
               . ($it['variant_name'] ? ' <small style="color:#888">(' . htmlspecialchars($it['variant_name']) . ')</small>' : '')
+              . ($opt_str ? '<br><small style="color:#888">' . htmlspecialchars($opt_str) . '</small>' : '')
               . '</td>'
               . '<td style="padding:8px 6px;border-bottom:1px solid #eee;text-align:center">' . (int)$it['qty'] . '</td>'
               . '<td style="padding:8px 6px;border-bottom:1px solid #eee;text-align:right">' . money($it['price'] * $it['qty']) . '</td>'
