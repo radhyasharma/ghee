@@ -1,0 +1,11 @@
+[11-May-2026 17:50:51 UTC] PHP Warning:  Constant CURRENCY_SYMBOL already defined in /home/u770423744/domains/talentxpress.in/public_html/includes/config.php on line 23
+[11-May-2026 23:20:51 Asia/Kolkata] PHP Fatal error:  Uncaught PDOException: SQLSTATE[HY000]: General error: 1267 Illegal mix of collations (utf8mb4_general_ci,COERCIBLE) and (utf8mb4_unicode_ci,COERCIBLE) for operation 'nullif' in /home/u770423744/domains/talentxpress.in/public_html/includes/db.php:35
+Stack trace:
+#0 /home/u770423744/domains/talentxpress.in/public_html/includes/db.php(35): PDOStatement->execute()
+#1 /home/u770423744/domains/talentxpress.in/public_html/api/checkout.php(70): db_query()
+#2 {main}
+  thrown in /home/u770423744/domains/talentxpress.in/public_html/includes/db.php on line 35
+[11-May-2026 17:55:30 UTC] PHP Warning:  Constant CURRENCY_SYMBOL already defined in /home/u770423744/domains/talentxpress.in/public_html/includes/config.php on line 25
+[11-May-2026 17:58:45 UTC] PHP Warning:  Constant CURRENCY_SYMBOL already defined in /home/u770423744/domains/talentxpress.in/public_html/includes/config.php on line 25
+[12-May-2026 07:06:18 UTC] PHP Warning:  Constant CURRENCY_SYMBOL already defined in /home/u770423744/domains/talentxpress.in/public_html/includes/config.php on line 25
+[12-May-2026 07:06:46 UTC] PHP Warning:  Constant CURRENCY_SYMBOL already defined in /home/u770423744/domains/talentxpress.in/public_html/includes/config.php on line 25
