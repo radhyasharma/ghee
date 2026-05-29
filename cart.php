@@ -66,6 +66,17 @@ include __DIR__ . '/includes/header.php';
   color: var(--muted);
   margin-bottom: 8px;
 }
+.ci-info .ci-options { margin-bottom: 8px; }
+.ci-info .ci-options .opt-chips {
+  display: inline-flex; flex-wrap: wrap; gap: 6px;
+  font-size: 0.78rem;
+}
+.ci-info .ci-options .opt-chip {
+  background: var(--bg-paper);
+  padding: 3px 10px; border-radius: 30px;
+  color: var(--ink-soft);
+}
+.ci-info .ci-options .opt-chip strong { color: var(--primary-dark); font-weight: 600; }
 .ci-info .ci-price {
   font-weight: 600;
   color: var(--ink);
@@ -166,6 +177,9 @@ include __DIR__ . '/includes/header.php';
         <h4><a href="/product.php?slug=<?= e($item['slug']) ?>"><?= e($item['name']) ?></a></h4>
         <?php if ($item['variant_name']): ?>
         <div class="ci-variant"><?= e($item['variant_name']) ?></div>
+        <?php endif; ?>
+        <?php if (!empty($item['options'])): ?>
+        <div class="ci-options"><?= options_labels_html($item['options']) ?></div>
         <?php endif; ?>
         <div class="ci-price"><?= money($item['price']) ?> each</div>
       </div>

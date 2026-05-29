@@ -19,6 +19,21 @@ $variants = $is_new ? [] : db_fetch_all("SELECT * FROM product_variants WHERE pr
 $categories = db_fetch_all("SELECT * FROM categories WHERE is_active = 1 ORDER BY sort_order, name");
 $gallery_arr = (!empty($product['gallery'])) ? (json_decode($product['gallery'], true) ?: []) : [];
 
+// Option groups: list all, mark which are attached directly and which are inherited via category
+$all_option_groups = db_fetch_all("SELECT * FROM option_groups ORDER BY sort_order, name");
+$attached_group_ids = [];
+$inherited_group_ids = [];
+if (!$is_new) {
+    foreach (db_fetch_all("SELECT group_id FROM product_option_groups WHERE product_id = ?", [$id]) as $r) {
+        $attached_group_ids[] = (int)$r['group_id'];
+    }
+}
+if (!empty($product['category_id'])) {
+    foreach (db_fetch_all("SELECT group_id FROM category_option_groups WHERE category_id = ?", [(int)$product['category_id']]) as $r) {
+        $inherited_group_ids[] = (int)$r['group_id'];
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     require_csrf();
 
@@ -135,6 +150,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             array_merge([$id], $kept_ids));
     } else {
         db_query("DELETE FROM product_variants WHERE product_id = ?", [$id]);
+    }
+
+    // Save product-level option group attachments
+    $group_ids = $_POST['option_group_ids'] ?? [];
+    if (!is_array($group_ids)) $group_ids = [];
+    $group_ids = array_values(array_unique(array_map('intval', $group_ids)));
+    db_query("DELETE FROM product_option_groups WHERE product_id = ?", [$id]);
+    foreach ($group_ids as $i => $gid) {
+        if ($gid > 0) {
+            db_query("INSERT INTO product_option_groups (product_id, group_id, sort_order) VALUES (?,?,?)",
+                [$id, $gid, $i]);
+        }
     }
 
     redirect('/admin/product-edit.php?id=' . $id);
@@ -289,6 +316,35 @@ function handle_image_upload($file) {
           <label>Tag Label (shown on card)</label>
           <input type="text" name="tag_label" class="form-control" value="<?= e($product['tag_label']) ?>" placeholder="e.g. Bestseller, Trending">
         </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Option Groups</h3>
+        <div class="form-help" style="margin-bottom: 10px;">
+          Tick groups to attach <strong>this product</strong>.
+          Groups with <em>(via category)</em> are already inherited from the chosen category and apply automatically.
+          Manage groups on <a href="/admin/option-groups.php">Option Groups</a>.
+        </div>
+        <?php if (empty($all_option_groups)): ?>
+          <div class="form-help">No option groups defined yet.</div>
+        <?php else: ?>
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            <?php foreach ($all_option_groups as $g):
+                $gid = (int)$g['id'];
+                $is_attached  = in_array($gid, $attached_group_ids, true);
+                $is_inherited = in_array($gid, $inherited_group_ids, true);
+            ?>
+              <label class="checkbox-row" style="background: #FAF6EE; padding: 6px 10px; border-radius: var(--r-sm); border: 1px solid var(--border);">
+                <input type="checkbox" name="option_group_ids[]" value="<?= $gid ?>" <?= $is_attached ? 'checked' : '' ?>>
+                <span><?= e($g['name']) ?>
+                  <?php if ($is_inherited): ?>
+                    <small style="color: var(--muted);">(via category)</small>
+                  <?php endif; ?>
+                </span>
+              </label>
+            <?php endforeach; ?>
+          </div>
+        <?php endif; ?>
       </div>
 
       <div class="card">

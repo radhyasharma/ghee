@@ -21,9 +21,23 @@ $variants = db_fetch_all(
     [$product['id']]
 );
 
+// Generic option groups (e.g. Bottle Type)
+$option_groups = product_option_groups($product['id'], (int)$product['category_id']);
+
 $first_v = $variants[0] ?? null;
 $display_price = $first_v ? $first_v['price'] : $product['price'];
 $display_was   = $first_v ? $first_v['compare_at_price'] : $product['compare_at_price'];
+
+// Add default option deltas to the initially-shown price
+$default_delta = 0.0;
+foreach ($option_groups as $g) {
+    $picked = null;
+    foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $picked = $v; break; }
+    if (!$picked && !empty($g['values'])) $picked = $g['values'][0];
+    if ($picked) $default_delta += (float)$picked['price_delta'];
+}
+$display_price = (float)$display_price + $default_delta;
+if ($display_was) $display_was = (float)$display_was + $default_delta;
 $display_pct   = ($display_was && $display_was > $display_price) ? round(($display_was - $display_price) / $display_was * 100) : 0;
 
 $gallery = !empty($product['gallery']) ? json_decode($product['gallery'], true) : [];
@@ -376,6 +390,32 @@ include __DIR__ . '/includes/header.php';
       </div>
       <?php endif; ?>
 
+      <?php foreach ($option_groups as $g):
+          // Pre-pick default value for initial render
+          $default_id = 0;
+          foreach ($g['values'] as $v) if ((int)$v['is_default'] === 1) { $default_id = (int)$v['id']; break; }
+          if (!$default_id && !empty($g['values'])) $default_id = (int)$g['values'][0]['id'];
+      ?>
+      <div class="variant-section option-group" data-group-id="<?= (int)$g['id'] ?>">
+        <h4><?= e($g['name']) ?></h4>
+        <div class="swatches">
+          <?php foreach ($g['values'] as $v):
+              $delta = (float)$v['price_delta'];
+              $delta_label = $delta > 0 ? '+' . money_short($delta) : ($delta < 0 ? '-' . money_short(abs($delta)) : 'No change');
+              $is_active = (int)$v['id'] === $default_id;
+          ?>
+          <button type="button" class="swatch option-chip <?= $is_active ? 'active' : '' ?>"
+                  data-group-id="<?= (int)$g['id'] ?>"
+                  data-value-id="<?= (int)$v['id'] ?>"
+                  data-delta="<?= e($delta) ?>">
+            <span class="v-name"><?= e($v['label']) ?></span>
+            <span class="v-price"><?= e($delta_label) ?></span>
+          </button>
+          <?php endforeach; ?>
+        </div>
+      </div>
+      <?php endforeach; ?>
+
       <div class="qty-section">
         <h4>Quantity</h4>
         <div class="qty-stepper">
@@ -493,36 +533,74 @@ document.querySelectorAll('.gallery-thumb').forEach(th => {
 /* Variant swatches */
 const swatches = document.querySelectorAll('#variantSwatches .swatch');
 let currentVariantId = swatches.length ? swatches[0].dataset.variantId : '';
+let baseVariantPrice = swatches.length ? parseFloat(swatches[0].dataset.price) : <?= (float)($first_v ? $first_v['price'] : $product['price']) ?>;
+let baseVariantWas   = swatches.length ? parseFloat(swatches[0].dataset.was)   : <?= (float)($first_v ? $first_v['compare_at_price'] : ($product['compare_at_price'] ?: 0)) ?>;
+
+/* Option groups: groupId -> { valueId, delta } */
+const selectedOptions = {};
+document.querySelectorAll('.option-group').forEach(grp => {
+  const active = grp.querySelector('.option-chip.active') || grp.querySelector('.option-chip');
+  if (active) {
+    selectedOptions[grp.dataset.groupId] = {
+      valueId: active.dataset.valueId,
+      delta: parseFloat(active.dataset.delta) || 0
+    };
+  }
+});
+
+function totalDelta() {
+  let d = 0;
+  Object.values(selectedOptions).forEach(o => d += (o.delta || 0));
+  return d;
+}
+
+function renderPriceBlock() {
+  const block = document.getElementById('priceBlock');
+  const p = baseVariantPrice + totalDelta();
+  const w = baseVariantWas > 0 ? baseVariantWas + totalDelta() : 0;
+  block.querySelector('.now').textContent = '₹' + p.toLocaleString('en-IN');
+  let was = block.querySelector('.was');
+  let pct = block.querySelector('.pct');
+  if (w > p) {
+    if (!was) { was = document.createElement('span'); was.className = 'was'; block.appendChild(was); }
+    was.textContent = '₹' + w.toLocaleString('en-IN'); was.style.display = '';
+    if (!pct) { pct = document.createElement('span'); pct.className = 'pct'; block.appendChild(pct); }
+    pct.textContent = Math.round((w - p) / w * 100) + '% OFF'; pct.style.display = '';
+  } else {
+    if (was) was.style.display = 'none';
+    if (pct) pct.style.display = 'none';
+  }
+}
+
 swatches.forEach(sw => {
   sw.addEventListener('click', () => {
     swatches.forEach(s => s.classList.remove('active'));
     sw.classList.add('active');
     currentVariantId = sw.dataset.variantId;
-    const p = parseFloat(sw.dataset.price);
-    const w = parseFloat(sw.dataset.was);
-    const block = document.getElementById('priceBlock');
-    block.querySelector('.now').textContent = '₹' + p.toLocaleString('en-IN');
-    let was = block.querySelector('.was');
-    let pct = block.querySelector('.pct');
-    if (w > p) {
-      if (!was) {
-        was = document.createElement('span'); was.className = 'was';
-        block.appendChild(was);
-      }
-      was.textContent = '₹' + w.toLocaleString('en-IN');
-      was.style.display = '';
-      if (!pct) {
-        pct = document.createElement('span'); pct.className = 'pct';
-        block.appendChild(pct);
-      }
-      pct.textContent = Math.round((w-p)/w*100) + '% OFF';
-      pct.style.display = '';
-    } else {
-      if (was) was.style.display = 'none';
-      if (pct) pct.style.display = 'none';
-    }
+    baseVariantPrice = parseFloat(sw.dataset.price);
+    baseVariantWas   = parseFloat(sw.dataset.was) || 0;
+    renderPriceBlock();
   });
 });
+
+/* Option chips */
+document.querySelectorAll('.option-group').forEach(grp => {
+  const chips = grp.querySelectorAll('.option-chip');
+  chips.forEach(chip => {
+    chip.addEventListener('click', () => {
+      chips.forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      selectedOptions[grp.dataset.groupId] = {
+        valueId: chip.dataset.valueId,
+        delta: parseFloat(chip.dataset.delta) || 0
+      };
+      renderPriceBlock();
+    });
+  });
+});
+
+/* Initial render in case server-side calc and JS calc disagree (rounding etc.) */
+renderPriceBlock();
 
 /* Quantity stepper */
 function adjustQty(delta) {
@@ -533,6 +611,21 @@ function adjustQty(delta) {
 
 /* Add to cart */
 const PRODUCT_ID = <?= (int)$product['id'] ?>;
+
+function buildCartBody(qty) {
+  const params = new URLSearchParams({
+    action: 'add',
+    product_id: PRODUCT_ID,
+    variant_id: currentVariantId,
+    qty: qty,
+    csrf_token: window.CSRF_TOKEN
+  });
+  Object.entries(selectedOptions).forEach(([gid, o]) => {
+    params.append('options[' + gid + ']', o.valueId);
+  });
+  return params;
+}
+
 document.getElementById('addBtn').addEventListener('click', async function () {
   const qty = parseInt(document.getElementById('qty').value) || 1;
   const btn = this;
@@ -543,13 +636,7 @@ document.getElementById('addBtn').addEventListener('click', async function () {
     const res = await fetch('/api/cart.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        action: 'add',
-        product_id: PRODUCT_ID,
-        variant_id: currentVariantId,
-        qty: qty,
-        csrf_token: window.CSRF_TOKEN
-      })
+      body: buildCartBody(qty)
     });
     const data = await res.json();
     if (data.ok) {
@@ -582,13 +669,7 @@ document.getElementById('buyBtn').addEventListener('click', async function () {
   await fetch('/api/cart.php', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      action: 'add',
-      product_id: PRODUCT_ID,
-      variant_id: currentVariantId,
-      qty: qty,
-      csrf_token: window.CSRF_TOKEN
-    })
+    body: buildCartBody(qty)
   });
   window.location.href = '/checkout.php';
 });

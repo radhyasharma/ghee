@@ -440,6 +440,36 @@ select.form-control {
 .pcard .price .pct {
   font-size: 0.78rem; color: var(--green); font-weight: 600;
 }
+
+/* Card-level option chips (e.g. Bottle Type for oils) */
+.pcard .card-options { margin-bottom: 10px; }
+.pcard .card-options .opt-row {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 4px 6px; margin-bottom: 4px;
+}
+.pcard .card-options .opt-label {
+  font-size: 0.68rem; letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  margin-right: 2px;
+}
+.pcard .card-options .opt-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--paper-line);
+  border-radius: 30px;
+  background: var(--bg-cream);
+  color: var(--ink-soft);
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+.pcard .card-options .opt-chip:hover { border-color: var(--primary-soft, var(--primary)); }
+.pcard .card-options .opt-chip.active {
+  background: var(--primary); color: white; border-color: var(--primary);
+}
 .btn-add {
   width: 100%; padding: 13px;
   background: var(--primary); color: white;

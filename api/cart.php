@@ -43,7 +43,15 @@ try {
                 }
             }
 
-            cart_add($product_id, $variant_id ?: null, $qty);
+            // Selected options posted as `options[group_id]=value_id`
+            $raw_options = $_POST['options'] ?? [];
+            if (!is_array($raw_options)) $raw_options = [];
+            $clean_options = [];
+            foreach ($raw_options as $gid => $vid) {
+                if ((int)$gid > 0 && (int)$vid > 0) $clean_options[(int)$gid] = (int)$vid;
+            }
+
+            cart_add($product_id, $variant_id ?: null, $qty, $clean_options);
             echo json_encode([
                 'ok' => true,
                 'message' => $product['name'] . ' added to cart',

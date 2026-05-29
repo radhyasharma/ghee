@@ -67,11 +67,16 @@ $status_badges = [
       <table class="data-table" style="border: none;">
         <thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Unit Price</th><th class="num">Line Total</th></tr></thead>
         <tbody>
-        <?php foreach ($items as $item): ?>
+        <?php foreach ($items as $item):
+            $sel_opts = !empty($item['selected_options']) ? (json_decode($item['selected_options'], true) ?: []) : [];
+        ?>
         <tr>
           <td>
             <strong><?= e($item['product_name']) ?></strong>
             <?php if ($item['variant_name']): ?><br><small style="color: var(--muted);"><?= e($item['variant_name']) ?></small><?php endif; ?>
+            <?php if (!empty($sel_opts)): ?>
+              <br><small style="color: var(--muted);"><?= e(options_summary($sel_opts)) ?></small>
+            <?php endif; ?>
           </td>
           <td class="num"><?= $item['quantity'] ?></td>
           <td class="num"><?= money($item['unit_price']) ?></td>
